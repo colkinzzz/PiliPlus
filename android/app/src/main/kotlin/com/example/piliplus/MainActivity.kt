@@ -453,7 +453,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onMultiWindowModeChanged(
         isInMultiWindowMode: Boolean,
-        newConfig: Configuration,
+        newConfig: Configuration?,
     ) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         scheduleWindowStatePush()
