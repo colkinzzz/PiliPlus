@@ -106,7 +106,7 @@ class _SuperChatCardState extends State<SuperChatCard> {
     }
     showMenu(
       context: context,
-      position: PageUtils.menuPosition(offset),
+      position: PageUtils.menuPositionInContext(context, offset),
       items: [
         PopupMenuItem(
           height: 38,

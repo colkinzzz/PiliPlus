@@ -34,6 +34,9 @@ import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/asset_utils.dart';
+import 'package:PiliPlus/utils/car_playback_intent.dart';
+import 'package:PiliPlus/utils/car_recovery_budget.dart';
+import 'package:PiliPlus/utils/car_window_service.dart';
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
@@ -52,10 +55,17 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:easy_debounce/easy_throttle.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart'
-    show DeviceOrientation, HapticFeedback, KeyDownEvent;
+    show
+        DeviceOrientation,
+        HapticFeedback,
+        KeyDownEvent,
+        SystemChrome,
+        SystemUiMode,
+        SystemUiOverlay;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:get/get.dart';
@@ -75,6 +85,128 @@ typedef PlayOwner = ({String tag, Type? type});
 
 class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Player? _videoPlayerController;
+  final _carIntent = CarPlaybackIntent();
+  bool get carWantsPlayback => _carIntent.wantsPlayback;
+  set carWantsPlayback(bool value) => _carIntent.wantsPlayback = value;
+  bool get carInBackground => _carIntent.inBackground;
+  set carInBackground(bool value) => _carIntent.inBackground = value;
+  bool get _carDisposed => _carIntent.closed;
+  set _carDisposed(bool value) => _carIntent.closed = value;
+  int? _carRecoveringTicket;
+  bool get _carRecovering => _carRecoveringTicket == _carRecovery.generation;
+  bool _carExhaustionNotified = false;
+  bool _carNetworkOffline = false;
+  final _carRecovery = CarRecoveryBudget();
+  Timer? _carRetryTimer;
+  Timer? _carStableTimer;
+  Timer? _carStallTimer;
+  Duration? _lastCarProgress;
+  bool _carSourceReady = false;
+  StreamSubscription<List<ConnectivityResult>>? _carNetwork;
+  StreamSubscription<CarWindowState>? _carWindowSub;
+  Future<NetworkSource?> Function()? carRefreshSource;
+  bool Function()? carNext;
+  bool Function()? carPrevious;
+  void Function()? carSaveProgress;
+  int _lastCarSavedSecond = -1;
+
+  bool get canCarResume {
+    _carIntent.interrupted = audioSessionHandler?.interrupted == true;
+    return _carIntent.canResume(
+      allowBackground: continuePlayInBackground.value,
+    );
+  }
+
+  void armCarStallTimer() {
+    _carStallTimer?.cancel();
+    if (!Platform.isAndroid ||
+        !Pref.carMode ||
+        !canCarResume ||
+        !_carSourceReady ||
+        isFileSource) {
+      return;
+    }
+    _carStallTimer = Timer(const Duration(seconds: 15), scheduleCarRecovery);
+  }
+
+  void cancelCarRecovery() {
+    _carStallTimer?.cancel();
+    _carRecovery.cancel();
+    _carRetryTimer?.cancel();
+    _carRetryTimer = null;
+    _carStableTimer?.cancel();
+    _carStableTimer = null;
+  }
+
+  void scheduleCarRecovery() {
+    if (!Platform.isAndroid ||
+        !Pref.carMode ||
+        !canCarResume ||
+        !_carSourceReady ||
+        _carNetworkOffline ||
+        isFileSource ||
+        _carRetryTimer != null ||
+        _carRecovering) {
+      return;
+    }
+    _carStableTimer?.cancel();
+    _carStableTimer = null;
+    final delay = _carRecovery.nextDelay();
+    if (delay == null) {
+      if (!_carExhaustionNotified) {
+        SmartDialog.showToast('网络或播放线路异常，请检查网络后重新播放');
+      }
+      _carExhaustionNotified = true;
+      return;
+    }
+    _carExhaustionNotified = false;
+    final ticket = _carRecovery.generation;
+    final source = dataSource;
+    _carRetryTimer = Timer(delay, () async {
+      _carRetryTimer = null;
+      if (!canCarResume ||
+          !_carRecovery.isCurrent(ticket) ||
+          !identical(source, dataSource)) {
+        return;
+      }
+      _carRecoveringTicket = ticket;
+      bool opened = false;
+      try {
+        final links = await carRefreshSource?.call().timeout(
+          const Duration(seconds: 15),
+        );
+        if (!canCarResume ||
+            !_carRecovery.isCurrent(ticket) ||
+            !identical(source, dataSource)) {
+          return;
+        }
+        final position = _videoPlayerController?.state.position;
+        _lastCarProgress = position;
+        await _createVideoController(
+          links ?? source,
+          isLive ? null : position,
+          null,
+          null,
+        );
+        if (canCarResume && _carRecovery.isCurrent(ticket)) {
+          await play(systemResume: true);
+          opened = true;
+        }
+      } catch (_) {
+        // A failed refresh shares the same bounded budget as stream errors.
+      } finally {
+        if (_carRecoveringTicket == ticket) _carRecoveringTicket = null;
+        if (canCarResume && _carRecovery.isCurrent(ticket)) {
+          if (opened) {
+            armCarStallTimer();
+          } else {
+            scheduleCarRecovery();
+          }
+        }
+      }
+    });
+  }
+
   VideoController? _videoController;
 
   static PlPlayerController? _instance;
@@ -128,6 +260,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   final RxBool controlsLock = false.obs;
 
   final RxBool isFullScreen = false.obs;
+  // Until native bounds are known, prefer the safe split-window behavior.
+  final RxBool carWindowed = true.obs;
   bool isLive = false;
 
   bool _isVertical = false;
@@ -651,7 +785,29 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   // 添加一个私有构造函数
   PlPlayerController._() {
-    if (PlatformUtils.isMobile && !DeviceUtils.isChromeOS) {
+    if (Platform.isAndroid && Pref.carMode) {
+      _carNetwork = Connectivity().onConnectivityChanged.listen((networks) {
+        final wasOffline = _carNetworkOffline;
+        _carNetworkOffline = networks.contains(ConnectivityResult.none);
+        if (_carNetworkOffline) {
+          cancelCarRecovery();
+          return;
+        }
+        if (wasOffline) _carRecovery.reset();
+        if (!networks.contains(ConnectivityResult.none) &&
+            (wasOffline || isBuffering.value || _carRecovery.attempts > 0)) {
+          scheduleCarRecovery();
+        }
+      });
+      _carWindowSub = CarWindowService.onWindowStateChanged.listen((state) {
+        final request = ++_carSystemUiRequest;
+        _applyCarWindowState(state, request: request);
+      });
+      syncCarWindowState();
+    }
+    if (PlatformUtils.isMobile &&
+        !DeviceUtils.isChromeOS &&
+        !(Platform.isAndroid && Pref.carMode)) {
       _orientationListener = NativeDeviceOrientationPlatform.instance
           .onOrientationChanged(
             checkIsAutoRotate: checkIsAutoRotate,
@@ -725,12 +881,16 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     int? rotate,
   }) async {
     try {
+      cancelCarRecovery();
+      _carRecovery.reset();
+      carWantsPlayback = autoplay;
       _processing = true;
       this.isLive = isLive;
       _videoType = videoType ?? VideoType.ugc;
       this.width = width;
       this.height = height;
       this.dataSource = dataSource;
+      _carSourceReady = true;
       _autoPlay = autoplay;
       // 初始化数据加载状态
       dataStatus.value = DataStatus.loading;
@@ -749,7 +909,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       cancelLongPressTimer();
       if (_videoPlayerController != null &&
           _videoPlayerController!.state.playing) {
-        await pause(notify: false);
+        await pause(notify: false, isInterrupt: true);
       }
 
       if (_playerCount == 0) {
@@ -845,6 +1005,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final opt = {
       'video-sync': Pref.videoSync,
       if (Platform.isAndroid) 'ao': Pref.audioOutput,
+      if (Platform.isAndroid && Pref.carMode && Pref.carForceStereo)
+        'audio-channels': 'stereo',
     };
     final autosync = Pref.autosync;
     if (autosync != '0') {
@@ -1063,7 +1225,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       ///completed
       stream.completed.listen((bool completed) {
         if (completed) {
+          if (Platform.isAndroid &&
+              Pref.carMode &&
+              carWantsPlayback &&
+              !isFileSource &&
+              (isLive ||
+                  (player.state.duration > Duration.zero &&
+                      player.state.position + const Duration(seconds: 5) <
+                          player.state.duration))) {
+            scheduleCarRecovery();
+            return;
+          }
+          cancelCarRecovery();
+          carWantsPlayback = false;
           playerStatus = .completed;
+          carSaveProgress?.call();
           _startWakeLockTimer();
 
           for (final element in _statusListeners) {
@@ -1076,7 +1252,30 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
       /// position
       stream.position.listen((Duration position) {
+        if (position != _lastCarProgress &&
+            Platform.isAndroid &&
+            Pref.carMode &&
+            canCarResume &&
+            !isBuffering.value &&
+            player.state.playing) {
+          _lastCarProgress = position;
+          armCarStallTimer();
+          _carRetryTimer?.cancel();
+          _carRetryTimer = null;
+          _carStableTimer ??= Timer(const Duration(seconds: 20), () {
+            _carStableTimer = null;
+            if (canCarResume && !isBuffering.value && player.state.playing) {
+              _carRecovery.reset();
+            }
+          });
+        }
         final posInSeconds = position.inSeconds;
+        if (Pref.carMode &&
+            posInSeconds > 0 &&
+            posInSeconds ~/ 5 != _lastCarSavedSecond) {
+          _lastCarSavedSecond = posInSeconds ~/ 5;
+          carSaveProgress?.call();
+        }
 
         if (posInSeconds != this.position.value) {
           if (posInSeconds == 0 && playerStatus.isPlaying) {
@@ -1101,6 +1300,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }),
       stream.buffering.listen((bool buffering) {
         isBuffering.value = buffering;
+        if (buffering && Platform.isAndroid && Pref.carMode) {
+          _carStableTimer?.cancel();
+          _carStableTimer = null;
+          armCarStallTimer();
+        }
         if (!playerStatus.isCompleted) {
           _stopWakeLockTimer();
           _updatePlaybackState();
@@ -1118,6 +1322,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
         })),
       stream.error.listen((String event) {
+        if (Platform.isAndroid && Pref.carMode && !isFileSource) {
+          scheduleCarRecovery();
+          return;
+        }
         if (dataSource is FileSource &&
             event.startsWith("Failed to open file")) {
           return;
@@ -1216,8 +1424,26 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   /// 播放视频
-  Future<void> play({bool repeat = false, bool hideControls = true}) async {
-    if (_playerCount == 0) return;
+  Future<void> play({
+    bool repeat = false,
+    bool hideControls = true,
+    bool systemResume = false,
+  }) async {
+    if (_playerCount == 0 || _carDisposed) return;
+    if (systemResume && !canCarResume) return;
+    if (!systemResume) {
+      carWantsPlayback = true;
+      _carRecovery.reset();
+      audioSessionHandler?.cancelResume();
+    }
+    final ticket = _carRecovery.generation;
+    if (audioSessionHandler != null &&
+        !await audioSessionHandler!.setActive(true)) {
+      return;
+    }
+    if (!canCarResume || _carDisposed || !_carRecovery.isCurrent(ticket)) {
+      return;
+    }
     // 播放时自动隐藏控制条
     if (hideControls) controls = false;
     // repeat为true，将从头播放
@@ -1227,14 +1453,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     await _videoPlayerController?.play();
 
-    audioSessionHandler?.setActive(true);
-
     playerStatus = .playing;
+    armCarStallTimer();
   }
 
   /// 暂停播放
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
+    if (!isInterrupt) {
+      carWantsPlayback = false;
+      audioSessionHandler?.cancelResume();
+    }
+    carSaveProgress?.call();
+    cancelCarRecovery();
+    final ticket = _carRecovery.generation;
     await _videoPlayerController?.pause();
+    if (_carDisposed || !_carRecovery.isCurrent(ticket)) return;
     playerStatus = .paused;
 
     // 主动暂停时让出音频焦点
@@ -1494,6 +1727,43 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   // 全屏
   bool _fsProcessing = false;
+  bool? _carFullScreenTarget;
+  int _carSystemUiRequest = 0;
+  bool? _carImmersiveSystemUi;
+
+  Future<void> _applyCarWindowState(
+    CarWindowState state, {
+    bool? fullScreen,
+    required int request,
+  }) async {
+    if (_carDisposed || request != _carSystemUiRequest) return;
+    final hostFullScreen = state.canUseImmersive;
+    final windowed = !hostFullScreen;
+    if (carWindowed.value != windowed) {
+      carWindowed.value = windowed;
+    }
+    final targetFullScreen =
+        fullScreen ?? _carFullScreenTarget ?? isFullScreen.value;
+    final useImmersiveSystemUi = targetFullScreen && hostFullScreen;
+    if (_carImmersiveSystemUi == useImmersiveSystemUi) return;
+    _carImmersiveSystemUi = useImmersiveSystemUi;
+    if (useImmersiveSystemUi) {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      await SystemChrome.setEnabledSystemUIMode(
+        SystemUiMode.edgeToEdge,
+        overlays: SystemUiOverlay.values,
+      );
+    }
+  }
+
+  Future<void> syncCarWindowState({bool? fullScreen}) async {
+    final request = ++_carSystemUiRequest;
+    if (!Platform.isAndroid || !Pref.carMode) return;
+    final state = await CarWindowService.getWindowState();
+    await _applyCarWindowState(state, fullScreen: fullScreen, request: request);
+  }
+
   Future<void> triggerFullScreen({
     bool status = true,
     bool inAppFullScreen = false,
@@ -1506,32 +1776,44 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (_fsProcessing) return;
     _fsProcessing = true;
     this.isManualFS = isManualFS;
+    if (Platform.isAndroid && Pref.carMode) {
+      _carFullScreenTarget = status;
+    }
     try {
       if (status) {
         if (PlatformUtils.isMobile) {
-          hideSystemBar();
-          await changeOrientation(
-            isVertical: isVertical,
-            orientation: orientation,
-          );
+          if (Platform.isAndroid && Pref.carMode) {
+            await syncCarWindowState(fullScreen: true);
+          } else {
+            hideSystemBar();
+            await changeOrientation(
+              isVertical: isVertical,
+              orientation: orientation,
+            );
+          }
         } else {
           enterDesktopFullScreen(inAppFullScreen: inAppFullScreen);
         }
       } else {
         if (PlatformUtils.isMobile) {
-          if (!removeSafeArea) {
-            showSystemBar();
+          if (Platform.isAndroid && Pref.carMode) {
+            await syncCarWindowState(fullScreen: false);
+          } else {
+            if (!removeSafeArea) {
+              showSystemBar();
+            }
+            if (orientation == null && mode == .none) {
+              return;
+            }
+            await resetScreenRotation();
           }
-          if (orientation == null && mode == .none) {
-            return;
-          }
-          await resetScreenRotation();
         } else {
           exitDesktopFullScreen();
         }
       }
     } finally {
       _setFullScreen(status);
+      _carFullScreenTarget = null;
       _fsProcessing = false;
     }
   }
@@ -1651,7 +1933,27 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       return;
     }
 
+    _carDisposed = true;
+    cancelCarRecovery();
+    _carNetwork?.cancel();
+    _carNetwork = null;
+    _carWindowSub?.cancel();
+    _carWindowSub = null;
+    carSaveProgress?.call();
+    carSaveProgress = null;
+    carRefreshSource = null;
+    carNext = carPrevious = null;
     _playerCount = 0;
+    if (Platform.isAndroid && Pref.carMode) {
+      _carSystemUiRequest++;
+      if (_carImmersiveSystemUi == true) {
+        SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.edgeToEdge,
+          overlays: SystemUiOverlay.values,
+        );
+      }
+      _carImmersiveSystemUi = false;
+    }
     if (removeSafeArea) {
       showSystemBar();
     }

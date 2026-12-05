@@ -84,6 +84,8 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
+  bool get _sessionEnabled =>
+      enableBackgroundPlay || (Platform.isAndroid && Pref.carMode);
   static final List<MediaItem> _item = [];
   bool enableBackgroundPlay = Pref.enableBackgroundPlay;
 
@@ -128,14 +130,34 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> skipToNext() {
-    final func = onSkipToNext ?? _findIntroController()?.nextPlay;
+    if (Pref.carMode && !_allowCarSkip()) return Future.syncValue(null);
+    final func =
+        onSkipToNext ??
+        (Pref.carMode ? PlPlayerController.instance?.carNext : null) ??
+        _findIntroController()?.nextPlay;
     return func == null ? Future.syncValue(null) : Future.sync(func);
   }
 
   @override
   Future<void> skipToPrevious() {
-    final func = onSkipToPrevious ?? _findIntroController()?.prevPlay;
+    if (Pref.carMode && !_allowCarSkip()) return Future.syncValue(null);
+    final func =
+        onSkipToPrevious ??
+        (Pref.carMode ? PlPlayerController.instance?.carPrevious : null) ??
+        _findIntroController()?.prevPlay;
     return func == null ? Future.syncValue(null) : Future.sync(func);
+  }
+
+  DateTime? _lastCarSkip;
+  bool _allowCarSkip() {
+    if (!Pref.carMode) return false;
+    final now = DateTime.now();
+    if (_lastCarSkip != null &&
+        now.difference(_lastCarSkip!) < const Duration(milliseconds: 500)) {
+      return false;
+    }
+    _lastCarSkip = now;
+    return true;
   }
 
   @override
@@ -162,7 +184,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void setMediaItem(MediaItem newMediaItem) {
-    if (!enableBackgroundPlay) return;
+    if (!_sessionEnabled) return;
     // if (kDebugMode) {
     //   debugPrint("此时调用栈为：");
     //   debugPrint(newMediaItem);
@@ -182,7 +204,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     required double speed,
     String? debugLabel,
   }) {
-    if (!enableBackgroundPlay || _item.isEmpty) {
+    if (!_sessionEnabled || _item.isEmpty) {
       return;
     }
 
@@ -239,7 +261,11 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
           if (isLive) _dm else _fastForward,
         ],
         playing: playing,
-        systemActions: const {.seek},
+        systemActions: {
+          .seek,
+          if (Pref.carMode && !isLive) .skipToNext,
+          if (Pref.carMode && !isLive) .skipToPrevious,
+        },
       ),
     );
     if (Platform.isAndroid &&
@@ -260,7 +286,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     String? artist,
     String? cover,
   }) {
-    if (!enableBackgroundPlay) return;
+    if (!_sessionEnabled) return;
     // if (kDebugMode) {
     //   debugPrint('当前调用栈为：');
     //   debugPrint(StackTrace.current);
@@ -347,7 +373,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void onVideoDetailDispose(String herotag) {
-    if (!enableBackgroundPlay) return;
+    if (!_sessionEnabled) return;
 
     if (_item.isNotEmpty) {
       _item.removeWhere((item) => item.id.endsWith(herotag));
@@ -361,12 +387,12 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void clearIfNeeded() {
-    if (!enableBackgroundPlay) return;
+    if (!_sessionEnabled) return;
     if (_item.isEmpty) clear();
   }
 
   void clear() {
-    if (!enableBackgroundPlay) return;
+    if (!_sessionEnabled) return;
     mediaItem.add(null);
     _item.clear();
     _lastPos = null;

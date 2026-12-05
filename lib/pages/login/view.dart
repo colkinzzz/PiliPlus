@@ -11,6 +11,7 @@ import 'package:PiliPlus/utils/extension/widget_ext.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -104,31 +105,41 @@ class _LoginPageState extends State<LoginPage> {
         RepaintBoundary(
           key: globalKey,
           child: Obx(
-            () => switch (_loginPageCtr.codeInfo.value) {
-              Loading() => const SizedBox(
-                height: 200,
-                width: 200,
-                child: m3eLoading,
-              ),
-              Success(:final response) => Container(
-                width: 200,
-                height: 200,
-                color: Colors.white,
-                padding: const EdgeInsets.all(8),
-                child: PrettyQrView.data(
-                  data: response.url,
-                  decoration: const PrettyQrDecoration(
-                    shape: PrettyQrSquaresSymbol(
-                      color: Colors.black87,
+            () {
+              final qrSize = Platform.isAndroid && Pref.carMode ? 256.0 : 200.0;
+              return switch (_loginPageCtr.codeInfo.value) {
+                Loading() => SizedBox(
+                  height: qrSize,
+                  width: qrSize,
+                  child: m3eLoading,
+                ),
+                Success(:final response) => Container(
+                  width: qrSize,
+                  height: qrSize,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: Platform.isAndroid && Pref.carMode
+                        ? const BorderRadius.all(Radius.circular(12))
+                        : null,
+                  ),
+                  padding: EdgeInsets.all(
+                    Platform.isAndroid && Pref.carMode ? 12 : 8,
+                  ),
+                  child: PrettyQrView.data(
+                    data: response.url,
+                    decoration: const PrettyQrDecoration(
+                      shape: PrettyQrSquaresSymbol(
+                        color: Colors.black87,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Error(:final errMsg) => HttpError(
-                isSliver: false,
-                errMsg: errMsg,
-                onReload: _loginPageCtr.refreshQRCode,
-              ),
+                Error(:final errMsg) => HttpError(
+                  isSliver: false,
+                  errMsg: errMsg,
+                  onReload: _loginPageCtr.refreshQRCode,
+                ),
+              };
             },
           ),
         ),

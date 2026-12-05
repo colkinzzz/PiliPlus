@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:PiliPlus/build_config.dart';
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/common/widgets/back_detector.dart';
+import 'package:PiliPlus/common/widgets/car_viewport.dart';
 import 'package:PiliPlus/common/widgets/custom_toast.dart';
 import 'package:PiliPlus/common/widgets/route_aware_mixin.dart';
 import 'package:PiliPlus/common/widgets/scale_app.dart';
@@ -16,6 +17,7 @@ import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/logger.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
+import 'package:PiliPlus/utils/car_window_service.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/desktop/calc_window_position.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
@@ -142,7 +144,12 @@ void main() async {
   FocusManager.instance.addEarlyKeyEventHandler(_onKeyEvent);
 
   if (PlatformUtils.isMobile) {
-    SystemChrome.setEnabledSystemUIMode(.edgeToEdge);
+    final systemUi = SystemChrome.setEnabledSystemUIMode(.edgeToEdge);
+    if (Platform.isAndroid && Pref.carMode) {
+      await systemUi;
+      await CarWindowService.configureViewport();
+      PaintingBinding.instance.imageCache.maximumSizeBytes = 180 << 20;
+    }
     SystemChrome.setSystemUIOverlayStyle(
       const SystemUiOverlayStyle(
         systemNavigationBarColor: Colors.transparent,
@@ -327,28 +334,34 @@ class MyApp extends StatelessWidget {
     final uiScale = Pref.uiScale;
     final mediaQuery = MediaQuery.of(context);
     final textScaler = TextScaler.linear(Pref.defaultTextScale);
+    final isCarMode = Platform.isAndroid && Pref.carMode;
+    final routePadding = isCarMode ? null : tmpPadding;
+    late MediaQueryData effectiveMediaQuery;
     if (uiScale != 1.0) {
-      child = MediaQuery(
-        data: mediaQuery.copyWith(
-          textScaler: textScaler,
-          size: mediaQuery.size / uiScale,
-          padding: tmpPadding ?? mediaQuery.padding / uiScale,
-          viewInsets: mediaQuery.viewInsets / uiScale,
-          viewPadding: tmpPadding ?? mediaQuery.viewPadding / uiScale,
-          devicePixelRatio: mediaQuery.devicePixelRatio * uiScale,
-        ),
-        child: child!,
+      effectiveMediaQuery = mediaQuery.copyWith(
+        textScaler: textScaler,
+        size: mediaQuery.size / uiScale,
+        padding: routePadding ?? mediaQuery.padding / uiScale,
+        viewInsets: mediaQuery.viewInsets / uiScale,
+        viewPadding: routePadding ?? mediaQuery.viewPadding / uiScale,
+        devicePixelRatio: mediaQuery.devicePixelRatio * uiScale,
       );
     } else {
-      child = MediaQuery(
-        data: mediaQuery.copyWith(
-          textScaler: textScaler,
-          padding: tmpPadding,
-          viewPadding: tmpPadding,
-        ),
+      effectiveMediaQuery = mediaQuery.copyWith(
+        textScaler: textScaler,
+        padding: routePadding,
+        viewPadding: routePadding,
+      );
+    }
+
+    if (isCarMode) {
+      child = CarViewport(
+        minimumTop: Pref.carTopSafePadding / uiScale,
+        minimumBottom: Pref.carBottomSafePadding / uiScale,
         child: child!,
       );
     }
+    child = MediaQuery(data: effectiveMediaQuery, child: child!);
     if (PlatformUtils.isDesktop) {
       return BackDetector(
         onBack: _onBack,

@@ -64,6 +64,7 @@ import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:collection/collection.dart';
@@ -134,6 +135,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   final RxDouble _brightnessValue = 0.0.obs;
   final RxBool _brightnessIndicator = false.obs;
   Timer? _brightnessTimer;
+  Timer? _carWindowMetricsTimer;
 
   late FullScreenMode mode;
 
@@ -230,6 +232,16 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     }
   }
 
+  void _bindCarMediaControls() {
+    plPlayerController.carNext = () => mounted && widget.introController != null
+        ? widget.introController!.nextPlay()
+        : false;
+    plPlayerController.carPrevious = () =>
+        mounted && widget.introController != null
+        ? widget.introController!.prevPlay()
+        : false;
+  }
+
   void _adjustSubPaddingIfNeeded() {
     const int minPadding = 70;
     if (plPlayerController.subtitlePaddingB < minPadding) {
@@ -251,6 +263,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
   @override
   void initState() {
+    _bindCarMediaControls();
     super.initState();
     addObserverMobile(this);
 
@@ -332,24 +345,54 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     );
   }
 
+  DateTime? _carBackgroundSince;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Keep playing in the PiP window.
     if (Platform.isIOS && IOSPipHelper.isActive) return;
-    if (!plPlayerController.continuePlayInBackground.value) {
-      if (const <AppLifecycleState>[.paused, .detached].contains(state)) {
-        final player = plPlayerController.videoPlayerController;
-        if (player != null && player.state.playing) {
-          _pauseDueToPauseUponEnteringBackgroundMode = true;
-          plPlayerController.pause();
-        }
-      } else {
-        if (_pauseDueToPauseUponEnteringBackgroundMode) {
-          _pauseDueToPauseUponEnteringBackgroundMode = false;
-          plPlayerController.play();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _carBackgroundSince ??= DateTime.now();
+      widget.videoDetailController?.saveCarProgress();
+      plPlayerController.carInBackground = true;
+      if (!plPlayerController.continuePlayInBackground.value) {
+        _pauseDueToPauseUponEnteringBackgroundMode =
+            plPlayerController.carWantsPlayback;
+        plPlayerController.pause(isInterrupt: true);
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      final sleptLong =
+          _carBackgroundSince != null &&
+          DateTime.now().difference(_carBackgroundSince!) >=
+              const Duration(seconds: 30);
+      _carBackgroundSince = null;
+      plPlayerController.carInBackground = false;
+      plPlayerController.syncCarWindowState();
+      if (_pauseDueToPauseUponEnteringBackgroundMode) {
+        _pauseDueToPauseUponEnteringBackgroundMode = false;
+        if (plPlayerController.canCarResume) {
+          if (Platform.isAndroid &&
+              Pref.carMode &&
+              sleptLong &&
+              !plPlayerController.isFileSource) {
+            plPlayerController.scheduleCarRecovery();
+          } else {
+            plPlayerController.play(systemResume: true);
+          }
         }
       }
     }
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!Platform.isAndroid || !Pref.carMode) return;
+    _carWindowMetricsTimer?.cancel();
+    _carWindowMetricsTimer = Timer(
+      const Duration(milliseconds: 150),
+      plPlayerController.syncCarWindowState,
+    );
   }
 
   Future<void> setBrightness(double value) async {
@@ -378,6 +421,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   @override
   void dispose() {
     removeObserverMobile(this);
+    _carWindowMetricsTimer?.cancel();
     _danmakuListener?.cancel();
     _tapGestureRecognizer.dispose();
     _longPressRecognizer?.dispose();
@@ -407,7 +451,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     final isPlayAll = videoDetailController.isPlayAll;
     final anySeason = isSeason || isPart || isPgc || isPlayAll;
     final isFullScreen = this.isFullScreen;
-    final double widgetWidth = isLandscape && isFullScreen ? 42 : 35;
+    final useCarTouchTargets = Platform.isAndroid && Pref.carMode;
+    final double widgetWidth = useCarTouchTargets
+        ? 48
+        : (isLandscape && isFullScreen ? 42 : 35);
+    final double widgetHeight = useCarTouchTargets ? 48 : 30;
 
     Widget progressWidget(
       BottomControlType bottomControl,
@@ -420,7 +468,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       /// 上一集
       BottomControlType.pre => ComBtn(
         width: widgetWidth,
-        height: 30,
+        height: widgetHeight,
         tooltip: '上一集',
         icon: const Icon(
           Icons.skip_previous,
@@ -437,7 +485,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       /// 下一集
       BottomControlType.next => ComBtn(
         width: widgetWidth,
-        height: 30,
+        height: widgetHeight,
         tooltip: '下一集',
         icon: const Icon(
           Icons.skip_next,
@@ -471,7 +519,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
             final show = videoDetailController.showDmTrendChart.value;
             return ComBtn(
               width: widgetWidth,
-              height: 30,
+              height: widgetHeight,
               tooltip: '高能进度条',
               icon: DisabledIcon(
                 disable: !show,
@@ -533,7 +581,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           if (videoDetailController.viewPointList.isNotEmpty) {
             return ComBtn(
               width: widgetWidth,
-              height: 30,
+              height: widgetHeight,
               tooltip: '分段信息',
               icon: DisabledIcon(
                 disable: !videoDetailController.showVP.value,
@@ -560,7 +608,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       /// 选集
       BottomControlType.episode => ComBtn(
         width: widgetWidth,
-        height: 30,
+        height: widgetHeight,
         tooltip: '选集',
         icon: const Icon(
           Icons.list,
@@ -658,7 +706,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
               ],
               child: SizedBox(
                 width: widgetWidth,
-                height: 30,
+                height: widgetHeight,
                 child: const Icon(
                   Icons.translate,
                   size: 18,
@@ -712,7 +760,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
               },
               child: SizedBox(
                 width: widgetWidth,
-                height: 30,
+                height: widgetHeight,
                 child: val == 0
                     ? const Icon(
                         Icons.closed_caption_off_outlined,
@@ -845,7 +893,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       /// 全屏
       BottomControlType.fullscreen => ComBtn(
         width: widgetWidth,
-        height: 30,
+        height: widgetHeight,
         tooltip: isFullScreen ? '退出全屏' : '全屏',
         icon: isFullScreen
             ? const Icon(Icons.fullscreen_exit, size: 24, color: Colors.white)
@@ -1318,6 +1366,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.videoDetailController?.cid.value == plPlayerController.cid) {
+      _bindCarMediaControls();
+    }
     maxWidth = widget.maxWidth;
     maxHeight = widget.maxHeight;
     final isFullScreen = this.isFullScreen;
@@ -2024,16 +2075,24 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
             child: Obx(
               () {
                 final videoFit = plPlayerController.videoFit.value;
+                final forceContain =
+                    Platform.isAndroid &&
+                    Pref.carMode &&
+                    plPlayerController.isFullScreen.value &&
+                    plPlayerController.carWindowed.value;
+                final effectiveFit = forceContain
+                    ? VideoFitType.contain
+                    : videoFit;
                 return Transform.flip(
                   flipX: plPlayerController.flipX.value,
                   flipY: plPlayerController.flipY.value,
                   child: FittedBox(
-                    fit: videoFit.boxFit,
+                    fit: effectiveFit.boxFit,
                     alignment: widget.alignment,
                     child: SimpleVideo(
                       controller: plPlayerController.videoController!,
                       fill: widget.fill,
-                      aspectRatio: videoFit.aspectRatio,
+                      aspectRatio: effectiveFit.aspectRatio,
                     ),
                   ),
                 );

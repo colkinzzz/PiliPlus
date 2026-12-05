@@ -143,6 +143,15 @@ List<SettingsModel> get videoSettings => [
       getSubtitle: () => '当前：${Pref.audioOutput}',
       onTap: _showAudioOutputDialog,
     ),
+  if (Platform.isAndroid)
+    const SwitchModel(
+      title: '车机强制双声道立体声输出',
+      subtitle: '强制将杜比/5.1 多声道下混为 2ch PCM 输出（--audio-channels=stereo），防止车机无声或丢人声',
+      leading: Icon(Icons.surround_sound_outlined),
+      setKey: SettingBoxKey.carForceStereo,
+      defaultVal: true,
+      needReboot: true,
+    ),
   NormalModel(
     title: '缓冲大小',
     leading: const Icon(Icons.storage_outlined),

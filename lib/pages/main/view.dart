@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:PiliPlus/common/style.dart';
+import 'package:PiliPlus/common/widgets/car_side_navigation.dart';
 import 'package:PiliPlus/common/widgets/floating_navigation_bar.dart';
 import 'package:PiliPlus/common/widgets/flutter/pop_scope.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
@@ -17,6 +18,7 @@ import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/mobile_observer.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -236,6 +238,39 @@ class _MainAppState extends PopScopeState<MainApp>
 
   Widget _sideBar() {
     if (_mainController.navigationBars.length > 1) {
+      if (Platform.isAndroid && Pref.carMode) {
+        final navigationBars = _mainController.navigationBars;
+        final mineIndex = navigationBars.indexOf(NavigationBarType.mine);
+        final historyIndex = mineIndex < 0 ? navigationBars.length : mineIndex;
+        final history = CarSideNavigationDestination.action(
+          label: '播放历史',
+          icon: const Icon(Icons.history),
+          onPressed: () => Get.toNamed('/history'),
+        );
+        return Obx(
+          () => CarSideNavigation(
+            header: userAndSearchVertical(showHistory: false),
+            extended: MediaQuery.isTabletOf(context) && _mainController.optTabletNav,
+            selectedIndex: _mainController.selectedIndex.value,
+            onDestinationSelected: _mainController.setIndex,
+            destinations: [
+              for (var index = 0; index < navigationBars.length; index++) ...[
+                if (index == historyIndex) history,
+                CarSideNavigationDestination(
+                  navigationIndex: index,
+                  label: navigationBars[index].label,
+                  icon: _buildIcon(type: navigationBars[index]),
+                  selectedIcon: _buildIcon(
+                    type: navigationBars[index],
+                    selected: true,
+                  ),
+                ),
+              ],
+              if (historyIndex == navigationBars.length) history,
+            ],
+          ),
+        );
+      }
       if (MediaQuery.isTabletOf(context) && _mainController.optTabletNav) {
         return Padding(
           padding: const .only(top: 25),
@@ -370,7 +405,9 @@ class _MainAppState extends PopScopeState<MainApp>
     if (PlatformUtils.isMobile) {
       return AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
+          statusBarColor: Platform.isAndroid && Pref.carMode
+              ? Theme.of(context).scaffoldBackgroundColor
+              : Colors.transparent,
           statusBarBrightness: _colorScheme.brightness,
           statusBarIconBrightness: _colorScheme.brightness.reverse,
           systemStatusBarContrastEnforced: false,
@@ -403,12 +440,24 @@ class _MainAppState extends PopScopeState<MainApp>
         : icon;
   }
 
-  Widget userAndSearchVertical() {
+  Widget userAndSearchVertical({bool showHistory = true}) {
     return Column(
       children: [
         userAvatar(colorScheme: _colorScheme, mainController: _mainController),
         const SizedBox(height: 8),
         msgBadge(_mainController),
+        if (showHistory)
+          TextButton(
+            onPressed: () => Get.toNamed('/history'),
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.history),
+                Text('播放历史', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
         IconButton(
           tooltip: '搜索',
           icon: const Icon(

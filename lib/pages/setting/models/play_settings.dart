@@ -119,6 +119,14 @@ List<SettingsModel> get playSettings => [
       setKey: SettingBoxKey.setSystemBrightness,
       defaultVal: false,
     ),
+  if (Platform.isAndroid)
+    const SwitchModel(
+      title: '车机导航播报压低音量',
+      subtitle: '关闭适合头枕独立导航播报（互不干扰）；开启适合全车混音播报（播报时临时压低视频音量）',
+      leading: Icon(Icons.navigation_outlined),
+      setKey: SettingBoxKey.carDuckOnNavigation,
+      defaultVal: false,
+    ),
   const SwitchModel(
     title: '中间滑动进入/退出全屏',
     leading: Icon(MdiIcons.panVertical),

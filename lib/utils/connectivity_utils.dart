@@ -1,8 +1,12 @@
 import 'dart:io' show Platform;
 
+import 'package:PiliPlus/utils/car_network_policy.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:nm/nm.dart';
+
+bool isUnmeteredHighSpeedResults(Iterable<ConnectivityResult> results) =>
+    isUnmeteredHighSpeedNetworkNames(results.map((e) => e.name));
 
 abstract final class ConnectivityUtils {
   static Future<bool> get isWiFi async {
@@ -21,8 +25,8 @@ abstract final class ConnectivityUtils {
         }
       }
       return PlatformUtils.isMobile &&
-          (await Connectivity().checkConnectivity()).contains(
-            ConnectivityResult.wifi,
+          isUnmeteredHighSpeedResults(
+            await Connectivity().checkConnectivity(),
           );
     } catch (_) {
       return true;

@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/services.dart'
     show SystemChrome, SystemUiOverlay, DeviceOrientation;
 
@@ -25,6 +26,12 @@ void exitDesktopFullScreen() {
 List<DeviceOrientation>? _lastOrientation;
 Future<void>? _setPreferredOrientations(List<DeviceOrientation> orientations) {
   if (DeviceUtils.isChromeOS) return null;
+
+  // Changing requested orientation can promote an Android split-screen
+  // activity to the vehicle's full display.
+  if (Platform.isAndroid && Pref.carMode) {
+    return null;
+  }
 
   if (_lastOrientation == orientations) {
     return null;
@@ -58,6 +65,9 @@ Future<void>? fullMode() {
 bool _showSystemBar = true;
 bool get showSystemBar_ => _showSystemBar;
 Future<void>? hideSystemBar() {
+  if (Platform.isAndroid && Pref.carMode) {
+    return Future<void>.value();
+  }
   if (!_showSystemBar) {
     return null;
   }
@@ -67,6 +77,9 @@ Future<void>? hideSystemBar() {
 
 //退出全屏显示
 Future<void>? showSystemBar() {
+  if (Platform.isAndroid && Pref.carMode) {
+    return Future<void>.value();
+  }
   if (_showSystemBar) {
     return null;
   }

@@ -1,5 +1,8 @@
+import 'dart:io' show Platform;
 import 'dart:math' show pow;
 
+import 'package:PiliPlus/utils/car_cache_bucket.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/widgets.dart' show BuildContext, MediaQuery;
 
 const unitArr = ['B', 'K', 'M', 'G', 'T', 'P'];
@@ -9,7 +12,11 @@ extension ImageExtension on num {
     if (this == 0) {
       return null;
     }
-    return (this * MediaQuery.devicePixelRatioOf(context)).round();
+    final raw = (this * MediaQuery.devicePixelRatioOf(context)).round();
+    if (Platform.isAndroid && Pref.carMode) {
+      return bucketCarCacheSize(raw);
+    }
+    return raw;
   }
 
   String get formatSize {

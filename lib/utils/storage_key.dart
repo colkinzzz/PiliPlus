@@ -258,7 +258,12 @@ abstract final class SettingBoxKey {
       liveCdnUrl = 'liveCdnUrl',
       saveReply = 'saveReply',
       appFont = 'appFont',
-      foldDepth = 'foldDepth';
+      foldDepth = 'foldDepth',
+      carMode = 'carMode',
+      carTopSafePadding = 'carTopSafePadding',
+      carBottomSafePadding = 'carBottomSafePadding',
+      carDuckOnNavigation = 'carDuckOnNavigation',
+      carForceStereo = 'carForceStereo';
 }
 
 abstract final class LocalCacheKey {

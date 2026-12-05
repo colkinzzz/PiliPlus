@@ -1,3 +1,7 @@
+import 'dart:io' show Platform;
+import 'dart:math' as math;
+
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
 
 class ComBtn extends StatelessWidget {
@@ -22,15 +26,18 @@ class ComBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isCar = Platform.isAndroid && Pref.carMode;
+    final effectiveWidth = isCar ? math.max(width, 48.0) : width;
+    final effectiveHeight = isCar ? math.max(height, 48.0) : height;
     final child = SizedBox(
-      width: width,
-      height: height,
+      width: effectiveWidth,
+      height: effectiveHeight,
       child: GestureDetector(
         onTap: onTap,
         onLongPress: onLongPress,
         onSecondaryTap: onSecondaryTap,
         behavior: HitTestBehavior.opaque,
-        child: icon,
+        child: Center(child: icon),
       ),
     );
     if (tooltip != null) {

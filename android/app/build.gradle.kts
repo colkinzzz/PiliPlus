@@ -27,15 +27,24 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    val isCarBuild = project.hasProperty("car")
+
     defaultConfig {
         applicationId = "com.example.piliplus"
-        minSdk = flutter.minSdkVersion
+        minSdk = if (isCarBuild) maxOf(flutter.minSdkVersion, 28) else flutter.minSdkVersion
         targetSdk = 37
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
-    packagingOptions.jniLibs.useLegacyPackaging = true
+    packaging {
+        dex {
+            useLegacyPackaging = !isCarBuild
+        }
+        jniLibs {
+            useLegacyPackaging = !isCarBuild
+        }
+    }
 
     val keyProperties = Properties().also {
         val properties = rootProject.file("key.properties")
@@ -51,11 +60,12 @@ android {
             keyPassword = keyProperties.getProperty("keyPassword")
             enableV1Signing = true
             enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
     buildFeatures {
-        if (project.hasProperty("dev")) {
+        if (project.hasProperty("dev") || isCarBuild) {
             resValues = true
         }
     }
@@ -65,7 +75,14 @@ android {
             signingConfig = config ?: signingConfigs["debug"]
         }
         release {
-            if (project.hasProperty("dev")) {
+            if (isCarBuild) {
+                applicationIdSuffix = ".car"
+                resValue(
+                    type = "string",
+                    name = "app_name",
+                    value = "PiliPlus Car",
+                )
+            } else if (project.hasProperty("dev")) {
                 applicationIdSuffix = ".dev"
                 resValue(
                     type = "string",

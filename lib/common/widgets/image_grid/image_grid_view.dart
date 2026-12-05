@@ -146,7 +146,7 @@ class ImageGridView extends StatelessWidget {
     final item = picArr[index];
     showMenu(
       context: context,
-      position: PageUtils.menuPosition(offset),
+      position: PageUtils.menuPositionInContext(context, offset),
       items: [
         if (PlatformUtils.isMobile)
           PopupMenuItem(

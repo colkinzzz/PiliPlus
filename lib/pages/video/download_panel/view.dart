@@ -189,7 +189,8 @@ class _DownloadPanelState extends State<DownloadPanel> {
                   return Padding(
                     padding: const .only(left: 6),
                     child: Icon(
-                      data.contains(ConnectivityResult.wifi)
+                      data.contains(ConnectivityResult.wifi) ||
+                              data.contains(ConnectivityResult.ethernet)
                           ? Icons.wifi
                           : Icons.signal_cellular_alt,
                       size: 20,

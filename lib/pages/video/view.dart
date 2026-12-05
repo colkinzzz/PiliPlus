@@ -68,9 +68,11 @@ import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, clampDouble;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
@@ -86,11 +88,14 @@ class VideoDetailPageV extends StatefulWidget {
 
 class _VideoDetailPageVState extends State<VideoDetailPageV>
     with RouteAware, RouteAwareMixin, WidgetsBindingObserver {
+  static const double _carDetailsMinScreenRatio = 1.0;
+
   final heroTag = Get.arguments['heroTag'];
 
   late final VideoDetailController videoDetailController;
   late final VideoReplyController _videoReplyController;
   PlPlayerController? plPlayerController;
+  final ScrollController _carRelatedScrollController = ScrollController();
 
   // intro ctr
   late final CommonIntroController introController;
@@ -333,6 +338,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
   @override
   void dispose() {
+    _carRelatedScrollController.dispose();
     plPlayerController
       ?..removeStatusLister(playerListener)
       ..removePositionListener(positionListener);
@@ -491,6 +497,40 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       videoDetailController.removeSafeArea ||
       (isWindowMode && isFullScreen && !isPortrait);
 
+  bool _useCarWindowedFullScreen(bool isFullScreen) =>
+      Platform.isAndroid &&
+      Pref.carMode &&
+      isFullScreen &&
+      videoDetailController.plPlayerController.carWindowed.value;
+
+  Widget _buildCarWindowedFullScreenPlayer() {
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.black,
+        statusBarBrightness: Brightness.dark,
+        statusBarIconBrightness: Brightness.light,
+        systemStatusBarContrastEnforced: false,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final height = constraints.maxHeight;
+          return ColoredBox(
+            color: Colors.black,
+            child: SizedBox(
+              width: width,
+              height: height,
+              child: videoPlayer(width: width, height: height),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget get childWhenDisabled {
     return Obx(
       () {
@@ -504,14 +544,19 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                     final brightness = colorScheme.brightness;
                     final Brightness statusBarBrightness;
                     final Brightness statusBarIconBrightness;
-                    final backgroundColor = isPortrait && scrollRatio > 0
+                    final extendCarPageColor =
+                        !isPortrait && Platform.isAndroid && Pref.carMode;
+                    final backgroundColor = extendCarPageColor
+                        ? theme.scaffoldBackgroundColor
+                        : isPortrait && scrollRatio > 0
                         ? Color.lerp(
                             Colors.black,
                             colorScheme.surface,
                             scrollRatio,
                           )!
                         : Colors.black;
-                    if (isPortrait && scrollRatio >= 0.5) {
+                    if (extendCarPageColor ||
+                        (isPortrait && scrollRatio >= 0.5)) {
                       statusBarBrightness = brightness;
                       statusBarIconBrightness = brightness.reverse;
                     } else {
@@ -527,7 +572,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                     );
                   },
                 ),
-          body: ExtendedNestedScrollView(
+          body: _useCarWindowedFullScreen(isFullScreen)
+              ? _buildCarWindowedFullScreenPlayer()
+              : ExtendedNestedScrollView(
             onlyOneScrollInBody: true,
             physics: platformClampingPhysics,
             key: videoDetailController.scrollKey,
@@ -764,13 +811,24 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
             : SimpleAppBar(
                 height: padding.top,
                 brightness: colorScheme.brightness,
+                backgroundColor: Platform.isAndroid && Pref.carMode
+                    ? theme.scaffoldBackgroundColor
+                    : Colors.black,
+                statusBarBrightness: Platform.isAndroid && Pref.carMode
+                    ? colorScheme.brightness
+                    : Brightness.dark,
+                statusBarIconBrightness: Platform.isAndroid && Pref.carMode
+                    ? colorScheme.brightness.reverse
+                    : Brightness.light,
               ),
-        body: Padding(
-          padding: isFullScreen
-              ? EdgeInsets.zero
-              : padding.copyWith(top: 0, bottom: 0),
-          child: childWhenDisabledLandscapeInner(isFullScreen),
-        ),
+        body: _useCarWindowedFullScreen(isFullScreen)
+            ? _buildCarWindowedFullScreenPlayer()
+            : Padding(
+                padding: isFullScreen
+                    ? EdgeInsets.zero
+                    : padding.copyWith(top: 0, bottom: 0),
+                child: childWhenDisabledLandscapeInner(isFullScreen),
+              ),
       );
     },
   );
@@ -827,7 +885,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   Widget childWhenDisabledLandscapeInner(bool isFullScreen) {
     if (enableVerticalExpand) {
       return Obx(() {
-        if (videoDetailController.isVertical.value && !isPortrait) {
+        if (videoDetailController.isVertical.value &&
+            !isPortrait &&
+            !(Platform.isAndroid && Pref.carMode && !isFullScreen)) {
           final double videoHeight = maxHeight - padding.vertical;
           final double width = videoHeight / Style.aspectRatio16x9;
           final videoWidth = isFullScreen ? maxWidth : width;
@@ -884,13 +944,191 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           );
         }
 
-        return _childWhenDisabledLandscapeInner(isFullScreen);
+        return _buildCarDetailsOrFallback(isFullScreen);
       });
     }
-    return _childWhenDisabledLandscapeInner(isFullScreen);
+    return _buildCarDetailsOrFallback(isFullScreen);
   }
 
-  Widget _childWhenDisabledLandscapeInner(bool isFullScreen) {
+  Widget _buildCarDetailsOrFallback(bool isFullScreen) {
+    final useCarDetailsLayout =
+        Platform.isAndroid && Pref.carMode && !isFullScreen;
+    if (!useCarDetailsLayout) {
+      return _buildLandscapeDetailsFallback(isFullScreen);
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (_canUseCarDetailsLayout(constraints)) {
+          return _buildCarDetailsLayout(
+            width: constraints.maxWidth,
+            height: constraints.maxHeight,
+          );
+        }
+        return _buildLandscapeDetailsFallback(isFullScreen);
+      },
+    );
+  }
+
+  bool _canUseCarDetailsLayout(BoxConstraints constraints) {
+    if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight) {
+      return false;
+    }
+    final width = constraints.maxWidth;
+    final height = constraints.maxHeight;
+    if (width < 760 ||
+        height < 420 ||
+        width / height < _carDetailsMinScreenRatio) {
+      return false;
+    }
+
+    final showRelated =
+        videoDetailController.isUgc && videoDetailController.showRelatedVideo;
+    final showSeasonPanel = _shouldShowSeasonPanel;
+    final hasSideRail = showRelated || showSeasonPanel;
+    final railWidth = _carSideRailWidth(width, hasSideRail);
+    final mainWidth = width - railWidth;
+    if (mainWidth < 520 || (hasSideRail && railWidth < 240)) {
+      return false;
+    }
+
+    final videoHeight = min(
+      mainWidth / Style.aspectRatio16x9,
+      height * .60,
+    );
+    return videoHeight >= 220 && height - videoHeight >= 180;
+  }
+
+  double _carSideRailWidth(double width, bool hasSideRail) {
+    if (!hasSideRail) return 0;
+    final requested = clampDouble(width * .32, 260, 440);
+    return min(requested, width - 520);
+  }
+
+  /// Classic car layout:
+  /// - Left column: player on top, video intro below, comments stacked directly
+  ///   underneath intro in the same scroll view.
+  /// - Right column: independent recommended videos & playlist rail.
+  Widget _buildCarDetailsLayout({
+    required double width,
+    required double height,
+  }) {
+    final showRelated =
+        videoDetailController.isUgc && videoDetailController.showRelatedVideo;
+    final showSeasonPanel = _shouldShowSeasonPanel;
+    final showReply = videoDetailController.showReply;
+    final hasSideRail = showRelated || showSeasonPanel;
+    final railWidth = _carSideRailWidth(width, hasSideRail);
+    final mainWidth = width - railWidth;
+    final videoHeight = min(
+      mainWidth / Style.aspectRatio16x9,
+      height * .60,
+    );
+    final bottomHeight = height - videoHeight;
+
+    final Widget bottomPanel =
+        showReply && !videoDetailController.isFileSource
+        ? MiniScaffold(
+            body: introReplyPanel(mainWidth, bottomHeight),
+          )
+        : MiniScaffold(
+            body: videoIntro(
+              width: mainWidth,
+              height: bottomHeight,
+              needRelated: false,
+              alwaysShowDetails: true,
+            ),
+          );
+
+    final mainColumn = SizedBox(
+      width: mainWidth,
+      height: height,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: mainWidth,
+            height: videoHeight,
+            child: videoPlayer(width: mainWidth, height: videoHeight),
+          ),
+          SizedBox(height: bottomHeight, child: bottomPanel),
+        ],
+      ),
+    );
+
+    final body = SizedBox(
+      width: width,
+      height: height,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          mainColumn,
+          if (hasSideRail)
+            _buildCarSideRail(
+              width: railWidth,
+              height: height,
+              showRelated: showRelated,
+              showSeasonPanel: showSeasonPanel,
+            ),
+        ],
+      ),
+    );
+
+    return MiniScaffold(
+      key: videoDetailController.childKey,
+      body: body,
+    );
+  }
+
+  Widget _buildCarSideRail({
+    required double width,
+    required double height,
+    required bool showRelated,
+    required bool showSeasonPanel,
+  }) {
+    final railChildren = <Widget>[
+      if (showRelated)
+        KeepAliveWrapper(
+          child: CustomScrollView(
+            key: PageStorageKey('car-related-$heroTag'),
+            controller: _carRelatedScrollController,
+            physics: platformClampingPhysics,
+            slivers: [
+              RelatedVideoPanel(
+                key: videoRelatedKey,
+                heroTag: heroTag,
+              ),
+            ],
+          ),
+        ),
+      if (showSeasonPanel) seasonPanel,
+    ];
+
+    return SizedBox(
+      width: width,
+      height: height,
+      child: MiniScaffold(
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            buildTabBar(
+              introText: '相关视频',
+              showIntro: showRelated,
+              showReply: false,
+            ),
+            Expanded(
+              child: tabBarView(
+                controller: videoDetailController.tabCtr,
+                children: railChildren,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLandscapeDetailsFallback(bool isFullScreen) {
     double width =
         clampDouble(maxHeight / maxWidth * 1.08, 0.5, 0.7) * maxWidth;
     if (maxWidth >= 560) {
@@ -995,13 +1233,24 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           : SimpleAppBar(
               height: padding.top,
               brightness: colorScheme.brightness,
+              backgroundColor: Platform.isAndroid && Pref.carMode
+                  ? theme.scaffoldBackgroundColor
+                  : Colors.black,
+              statusBarBrightness: Platform.isAndroid && Pref.carMode
+                  ? colorScheme.brightness
+                  : Brightness.dark,
+              statusBarIconBrightness: Platform.isAndroid && Pref.carMode
+                  ? colorScheme.brightness.reverse
+                  : Brightness.light,
             ),
-      body: Padding(
-        padding: isFullScreen
-            ? EdgeInsets.zero
-            : padding.copyWith(top: 0, bottom: 0),
-        child: childWhenDisabledAlmostSquareInner(isFullScreen),
-      ),
+      body: _useCarWindowedFullScreen(isFullScreen)
+          ? _buildCarWindowedFullScreenPlayer()
+          : Padding(
+              padding: isFullScreen
+                  ? EdgeInsets.zero
+                  : padding.copyWith(top: 0, bottom: 0),
+              child: childWhenDisabledAlmostSquareInner(isFullScreen),
+            ),
     );
   });
 
@@ -1265,7 +1514,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       child = plPlayer(width: maxWidth, height: maxHeight, isPipMode: true);
     } else if (!videoDetailController.horizontalScreen) {
       child = childWhenDisabled;
-    } else if (maxWidth / maxHeight >= kScreenRatio) {
+    } else if (maxWidth / maxHeight >= kScreenRatio ||
+        (Platform.isAndroid &&
+            Pref.carMode &&
+            maxWidth / maxHeight >= _carDetailsMinScreenRatio)) {
       child = childWhenDisabledLandscape;
     } else if (maxWidth / Style.aspectRatio16x9 < 0.4 * maxHeight) {
       child = childWhenDisabled;
@@ -1297,12 +1549,13 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     bool needIndicator = true,
     String? introText,
     bool showIntro = true,
+    bool showReply = true,
     VoidCallback? onTap,
   }) {
     final tabs = [
       if (showIntro)
         videoDetailController.isFileSource ? '离线视频' : introText ?? '简介',
-      if (videoDetailController.showReply) '评论',
+      if (videoDetailController.showReply && showReply) '评论',
       if (_shouldShowSeasonPanel) '播放列表',
     ];
     if (videoDetailController.tabCtr.length != tabs.length) {
@@ -1628,12 +1881,93 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     );
   }
 
+  List<Widget> introSlivers({
+    double? width,
+    double? height,
+    bool? isHorizontal,
+    bool needRelated = true,
+    bool includeBottomSpacer = true,
+    bool alwaysShowDetails = false,
+  }) {
+    return [
+      if (videoDetailController.isUgc) ...[
+        UgcIntroPanel(
+          key: videoIntroKey,
+          heroTag: heroTag,
+          showAiBottomSheet: showAiBottomSheet,
+          showEpisodes: showEpisodes,
+          onShowMemberPage: onShowMemberPage,
+          isPortrait: isPortrait,
+          isHorizontal: isHorizontal ?? width! / height! >= kScreenRatio,
+          alwaysShowDetails: alwaysShowDetails,
+        ),
+        if (needRelated && videoDetailController.showRelatedVideo) ...[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(
+                top: Style.safeSpace,
+              ),
+              child: Divider(
+                height: 1,
+                indent: 12,
+                endIndent: 12,
+                color: colorScheme.outline.withValues(alpha: .08),
+              ),
+            ),
+          ),
+          RelatedVideoPanel(key: videoRelatedKey, heroTag: heroTag),
+        ],
+      ] else
+        PgcIntroPage(
+          key: videoIntroKey,
+          heroTag: heroTag,
+          showEpisodes: showEpisodes,
+          showIntroDetail: showIntroDetail,
+          maxWidth: width ?? maxWidth,
+          isPortrait: isPortrait,
+        ),
+      if (includeBottomSpacer)
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height:
+                (videoDetailController.isPlayAll && !isPortrait
+                    ? 80
+                    : Style.safeSpace) +
+                padding.bottom,
+          ),
+        ),
+    ];
+  }
+
+  Widget introReplyPanel(double width, double height) {
+    return videoReplyPanel(
+      headerSlivers: [
+        ...introSlivers(
+          width: width,
+          height: height,
+          needRelated: false,
+          includeBottomSpacer: false,
+          alwaysShowDetails: true,
+        ),
+        SliverToBoxAdapter(
+          child: Divider(
+            height: 1,
+            indent: 12,
+            endIndent: 12,
+            color: colorScheme.outline.withValues(alpha: .08),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget videoIntro({
     double? width,
     double? height,
     bool? isHorizontal,
     bool needRelated = true,
     bool needCtr = true,
+    bool alwaysShowDetails = false,
   }) {
     if (videoDetailController.isFileSource) {
       return localIntroPanel(needCtr: needCtr);
@@ -1645,52 +1979,13 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           ? videoDetailController.effectiveIntroScrollCtr
           : null,
       physics: !needCtr ? platformAlwaysClampingPhysics : null,
-      slivers: [
-        if (videoDetailController.isUgc) ...[
-          UgcIntroPanel(
-            key: videoIntroKey,
-            heroTag: heroTag,
-            showAiBottomSheet: showAiBottomSheet,
-            showEpisodes: showEpisodes,
-            onShowMemberPage: onShowMemberPage,
-            isPortrait: isPortrait,
-            isHorizontal: isHorizontal ?? width! / height! >= kScreenRatio,
-          ),
-          if (needRelated && videoDetailController.showRelatedVideo) ...[
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(
-                  top: Style.safeSpace,
-                ),
-                child: Divider(
-                  height: 1,
-                  indent: 12,
-                  endIndent: 12,
-                  color: colorScheme.outline.withValues(alpha: .08),
-                ),
-              ),
-            ),
-            RelatedVideoPanel(key: videoRelatedKey, heroTag: heroTag),
-          ],
-        ] else
-          PgcIntroPage(
-            key: videoIntroKey,
-            heroTag: heroTag,
-            showEpisodes: showEpisodes,
-            showIntroDetail: showIntroDetail,
-            maxWidth: width ?? maxWidth,
-            isPortrait: isPortrait,
-          ),
-        SliverToBoxAdapter(
-          child: SizedBox(
-            height:
-                (videoDetailController.isPlayAll && !isPortrait
-                    ? 80
-                    : Style.safeSpace) +
-                padding.bottom,
-          ),
-        ),
-      ],
+      slivers: introSlivers(
+        width: width,
+        height: height,
+        isHorizontal: isHorizontal,
+        needRelated: needRelated,
+        alwaysShowDetails: alwaysShowDetails,
+      ),
     );
 
     if (videoDetailController.isPlayAll) {
@@ -1831,10 +2126,14 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     );
   }
 
-  Widget videoReplyPanel({bool isNested = false}) => VideoReplyPanel(
+  Widget videoReplyPanel({
+    bool isNested = false,
+    List<Widget> headerSlivers = const [],
+  }) => VideoReplyPanel(
     key: videoReplyPanelKey,
     isNested: isNested,
     heroTag: heroTag,
+    headerSlivers: headerSlivers,
   );
 
   // ai总结

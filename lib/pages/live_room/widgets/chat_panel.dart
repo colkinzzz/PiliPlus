@@ -13,6 +13,7 @@ import 'package:PiliPlus/pages/live_room/superchat/superchat_card.dart';
 import 'package:PiliPlus/pages/member/widget/medal_widget.dart';
 import 'package:PiliPlus/pages/video/widgets/header_control.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
+import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -332,7 +333,7 @@ class LiveRoomChatPanel extends StatelessWidget {
     }
     showMenu(
       context: context,
-      position: RelativeRect.fromLTRB(dx, dy, dx, 0),
+      position: PageUtils.menuPositionInContext(context, Offset(dx, dy)),
       items: <PopupMenuEntry<Never>>[
         CustomPopupMenuItem(
           height: 38,

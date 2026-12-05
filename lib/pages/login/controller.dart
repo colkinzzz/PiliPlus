@@ -14,6 +14,7 @@ import 'package:PiliPlus/pages/login/geetest/geetest_webview_dialog.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -54,8 +55,15 @@ class LoginPageController extends GetxController
   @override
   void onInit() {
     super.onInit();
-    tabController = TabController(length: 4, vsync: this)
-      ..addListener(_handleTabChange);
+    final initialIndex = Platform.isAndroid && Pref.carMode ? 2 : 0;
+    tabController = TabController(
+      length: 4,
+      vsync: this,
+      initialIndex: initialIndex,
+    )..addListener(_handleTabChange);
+    if (initialIndex == 2) {
+      refreshQRCode();
+    }
   }
 
   @override

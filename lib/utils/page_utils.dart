@@ -43,6 +43,23 @@ abstract final class PageUtils {
     return .fromLTRB(offset.dx, offset.dy, offset.dx, 0);
   }
 
+  static RelativeRect menuPositionInContext(
+    BuildContext context,
+    Offset globalOffset,
+  ) {
+    final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
+    if (overlay is RenderBox) {
+      final local = overlay.globalToLocal(globalOffset);
+      return RelativeRect.fromLTRB(
+        local.dx,
+        local.dy,
+        overlay.size.width - local.dx,
+        overlay.size.height - local.dy,
+      );
+    }
+    return menuPosition(globalOffset);
+  }
+
   static Future<void> imageView({
     int initialPage = 0,
     required List<SourceModel> imgList,

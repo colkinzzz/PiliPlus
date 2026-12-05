@@ -1,0 +1,166 @@
+name: Build Car Android arm64-v8a
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - car-sa8295
+      - codex/car-window-adaptation
+    paths-ignore:
+      - "README*.md"
+
+permissions:
+  contents: read
+
+jobs:
+  android-arm64:
+    name: Android arm64-v8a
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            android/*.gradle*
+            android/**/gradle-wrapper.properties
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+          cache: true
+
+      - name: Apply upstream patches
+        shell: pwsh
+        run: lib/scripts/patch.ps1 android
+
+      - name: Set build version
+        shell: pwsh
+        run: lib/scripts/build.ps1 android
+
+      - name: Configure release keystore if provided
+        shell: bash
+        run: |
+          if [ -n "${{ secrets.CAR_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.CAR_KEYSTORE_BASE64 }}" | base64 --decode > android/app/car-release.jks
+            cat <<EOF > android/key.properties
+          storeFile=car-release.jks
+          storePassword=${{ secrets.CAR_STORE_PASSWORD }}
+          keyAlias=${{ secrets.CAR_KEY_ALIAS }}
+          keyPassword=${{ secrets.CAR_KEY_PASSWORD }}
+          EOF
+          elif [ -n "${{ secrets.SIGN_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.SIGN_KEYSTORE_BASE64 }}" | base64 --decode > android/app/key.jks
+            cat <<EOF > android/key.properties
+          storeFile=key.jks
+          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
+          keyAlias=${{ secrets.KEY_ALIAS }}
+          keyPassword=${{ secrets.KEY_PASSWORD }}
+          EOF
+          fi
+
+      - name: Verify car contracts
+        run: dart tool/car_contract_test.dart
+
+      - name: Verify car viewport and touch layout
+        run: |
+          layout_project="$(mktemp -d "$RUNNER_TEMP/pili-layout.XXXXXX")"
+          dart tool/car_layout_test_project.dart "$layout_project"
+          cd "$layout_project"
+          flutter test test/widgets/car_side_navigation_test.dart test/widgets/car_viewport_test.dart
+
+      - name: Build car arm64-v8a APK
+        run: >-
+          flutter build apk --release --split-per-abi
+          --target-platform android-arm64
+          --dart-define=PILIPLUS_CAR=true
+          --dart-define-from-file=pili_release.json
+          --android-project-arg car=1
+          --no-pub
+
+      - name: Zeekr SA8295 APK compliance gate (align, ZIP_STORED, v1+v2+v3 sign)
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw_apk=$(find build/app/outputs/flutter-apk -maxdepth 1 -name '*arm64-v8a*release.apk' -print -quit)
+          test -n "$raw_apk"
+
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          test -n "$build_tools"
+          echo "Using build-tools: $build_tools"
+
+          aligned_apk="PiliPlus_Car_${{ env.version }}_arm64-v8a-aligned.apk"
+          final_apk="PiliPlus_Car_${{ env.version }}_arm64-v8a.apk"
+          "$build_tools/zipalign" -f -P 16 4 "$raw_apk" "$aligned_apk"
+          "$build_tools/zipalign" -c -P 16 4 "$aligned_apk"
+
+          if [ -f android/key.properties ]; then
+            ks_file="android/app/$(grep -E '^storeFile=' android/key.properties | cut -d= -f2-)"
+            ks_pass="$(grep -E '^storePassword=' android/key.properties | cut -d= -f2-)"
+            key_alias="$(grep -E '^keyAlias=' android/key.properties | cut -d= -f2-)"
+            key_pass="$(grep -E '^keyPassword=' android/key.properties | cut -d= -f2-)"
+          else
+            ks_file="$HOME/.android/debug.keystore"
+            ks_pass="android"
+            key_alias="androiddebugkey"
+            key_pass="android"
+            if [ ! -f "$ks_file" ]; then
+              mkdir -p "$HOME/.android"
+              keytool -genkeypair -v -keystore "$ks_file" -storepass "$ks_pass" \
+                -alias "$key_alias" -keypass "$key_pass" -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=PiliPlus Car,O=Android,C=US"
+            fi
+          fi
+
+          "$build_tools/apksigner" sign \
+            --ks "$ks_file" \
+            --ks-pass "pass:$ks_pass" \
+            --ks-key-alias "$key_alias" \
+            --key-pass "pass:$key_pass" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$final_apk" \
+            "$aligned_apk"
+
+          "$build_tools/apksigner" verify --verbose --print-certs "$final_apk"
+
+          python3 - "$final_apk" << 'PYEOF'
+          import sys, zipfile, struct, hashlib
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk, 'r') as z:
+              names = z.namelist()
+              so_abis = {n.split('/')[1] for n in names if n.startswith('lib/') and n.count('/') >= 2}
+              assert so_abis == {'arm64-v8a'}, f'Unexpected ABIs: {so_abis}'
+              for n in names:
+                  if n.endswith('.dex') or n == 'resources.arsc' or n.endswith('.so') or n.startswith('assets/dexopt/baseline.prof'):
+                      ct = z.getinfo(n).compress_type
+                      assert ct == zipfile.ZIP_STORED, f'{n} must be ZIP_STORED (got {ct})'
+                  if n.endswith('.dex'):
+                      hdr = z.read(n)[:8]
+                      assert hdr.startswith(b'dex\n039\x00') or hdr >= b'dex\n039\x00', f'{n} unexpected DEX header {hdr}'
+                  if n.endswith('.dex'):
+                      data = z.read(n)
+                      assert b'com.zeekr.mediacenter' not in data, f'{n} contains unwanted zeekr mediacenter binding'
+          with open(apk, 'rb') as f:
+              sha = hashlib.sha256(f.read()).hexdigest()
+          print(f'SA8295 APK Gate PASSED: {apk} | SHA-256: {sha}')
+          PYEOF
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          name: PiliPlus-Car-arm64-v8a
+          path: PiliPlus_Car_*_arm64-v8a.apk
+          if-no-files-found: error

@@ -53,6 +53,28 @@ abstract final class Pref {
   static final Box _video = GStorage.video;
   static final Box _localCache = GStorage.localCache;
 
+  static const bool isCarBuild = bool.fromEnvironment('PILIPLUS_CAR');
+
+  static bool get carMode =>
+      _setting.get(SettingBoxKey.carMode, defaultValue: isCarBuild);
+
+  static double get carTopSafePadding =>
+      (_setting.get(SettingBoxKey.carTopSafePadding, defaultValue: 0.0) as num)
+          .toDouble();
+
+  static double get carBottomSafePadding =>
+      (_setting.get(SettingBoxKey.carBottomSafePadding, defaultValue: 0.0)
+              as num)
+          .toDouble();
+
+  static bool get carDuckOnNavigation =>
+      _setting.get(SettingBoxKey.carDuckOnNavigation, defaultValue: false);
+
+  static bool get carForceStereo =>
+      _setting.get(SettingBoxKey.carForceStereo, defaultValue: true);
+
+  static double get defaultUiScale => isCarBuild ? 1.15 : 1.0;
+
   static UserInfoData? get userInfoCache =>
       GStorage.userInfo.get('userInfoCache');
 
@@ -185,11 +207,17 @@ abstract final class Pref {
   static int get previewQ =>
       _setting.get(SettingBoxKey.previewQuality, defaultValue: 100);
 
-  static double get smallCardWidth =>
-      _setting.get(SettingBoxKey.smallCardWidth, defaultValue: 240.0);
+  static double get smallCardWidth => (_setting.get(
+        SettingBoxKey.smallCardWidth,
+        defaultValue: isCarBuild ? 260.0 : 240.0,
+      ) as num)
+      .toDouble();
 
-  static double get recommendCardWidth =>
-      _setting.get(SettingBoxKey.recommendCardWidth, defaultValue: 240.0);
+  static double get recommendCardWidth => (_setting.get(
+        SettingBoxKey.recommendCardWidth,
+        defaultValue: isCarBuild ? 260.0 : 240.0,
+      ) as num)
+      .toDouble();
 
   static UpPanelPosition get upPanelPosition =>
       UpPanelPosition.values[_setting.get(
@@ -641,9 +669,10 @@ abstract final class Pref {
   static bool get horizontalScreen {
     bool? horizontalScreen = _setting.get(SettingBoxKey.horizontalScreen);
     if (horizontalScreen == null) {
-      final isTablet = DeviceUtils.isTablet;
-      _setting.put(SettingBoxKey.horizontalScreen, isTablet);
-      return isTablet;
+      final defaultHorizontal =
+          (Platform.isAndroid && carMode) || DeviceUtils.isTablet;
+      _setting.put(SettingBoxKey.horizontalScreen, defaultHorizontal);
+      return defaultHorizontal;
     }
     return horizontalScreen;
   }
@@ -698,8 +727,11 @@ abstract final class Pref {
   static double get defaultTextScale =>
       _setting.get(SettingBoxKey.defaultTextScale, defaultValue: 1.0);
 
-  static double get uiScale =>
-      _setting.get(SettingBoxKey.uiScale, defaultValue: 1.0);
+  static double get uiScale => (_setting.get(
+        SettingBoxKey.uiScale,
+        defaultValue: defaultUiScale,
+      ) as num)
+      .toDouble();
 
   static bool get dynamicsWaterfallFlow => _setting.get(
     SettingBoxKey.dynamicsWaterfallFlow,
@@ -884,7 +916,9 @@ abstract final class Pref {
 
   static String get audioOutput => _setting.get(
     SettingBoxKey.audioOutput,
-    defaultValue: AudioOutput.defaultValue,
+    defaultValue: Platform.isAndroid && carMode
+        ? 'audiotrack,aaudio,opensles'
+        : AudioOutput.defaultValue,
   );
 
   static bool get enableAi =>

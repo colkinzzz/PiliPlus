@@ -68,6 +68,44 @@ List<SettingsModel> get styleSettings => [
     ),
   ],
   if (Platform.isLinux) _useSSDModel(),
+  if (Platform.isAndroid) ...[
+    SwitchModel(
+      title: '车机窗口模式',
+      subtitle: '适配车机分屏、空调栏避让与窗口内全屏',
+      leading: const Icon(Icons.directions_car_outlined),
+      setKey: SettingBoxKey.carMode,
+      defaultVal: Pref.isCarBuild,
+      needReboot: true,
+    ),
+    NormalModel(
+      title: '车机顶部最低安全边距',
+      leading: const Icon(Icons.vertical_align_top_outlined),
+      getSubtitle: () =>
+          '当前：${Pref.carTopSafePadding.toStringAsFixed(0)} dp（车机未上报状态栏高度时可上调）',
+      onTap: (context, setState) => _showCarSafePaddingDialog(
+        context,
+        setState,
+        title: '车机顶部最低安全边距',
+        key: SettingBoxKey.carTopSafePadding,
+        value: Pref.carTopSafePadding,
+        max: 160,
+      ),
+    ),
+    NormalModel(
+      title: '车机底部最低安全边距',
+      leading: const Icon(Icons.vertical_align_bottom_outlined),
+      getSubtitle: () =>
+          '当前：${Pref.carBottomSafePadding.toStringAsFixed(0)} dp（车机未上报空调栏高度时可上调）',
+      onTap: (context, setState) => _showCarSafePaddingDialog(
+        context,
+        setState,
+        title: '车机底部最低安全边距',
+        key: SettingBoxKey.carBottomSafePadding,
+        value: Pref.carBottomSafePadding,
+        max: 220,
+      ),
+    ),
+  ],
   SwitchModel(
     title: '横屏适配',
     subtitle: '启用横屏布局与逻辑，平板、折叠屏等可开启；建议全屏方向设为【不改变当前方向】',
@@ -529,7 +567,8 @@ void _showUiScaleDialog(
             GStorage.setting.delete(SettingBoxKey.uiScale).whenComplete(() {
               setState();
               Get.appUpdate();
-              ScaledWidgetsFlutterBinding.instance.scaleFactor = 1.0;
+              ScaledWidgetsFlutterBinding.instance.scaleFactor =
+                  Pref.defaultUiScale;
             });
           },
           child: const Text('重置'),
@@ -936,6 +975,33 @@ Future<void> _showMineTabsDialog(
       SettingBoxKey.mineTabs,
       res.map((item) => item.index).toList(),
     );
+    SmartDialog.showToast('重启生效');
+    setState();
+  }
+}
+
+Future<void> _showCarSafePaddingDialog(
+  BuildContext context,
+  VoidCallback setState, {
+  required String title,
+  required String key,
+  required double value,
+  required double max,
+}) async {
+  final res = await showDialog<double>(
+    context: context,
+    builder: (context) => SliderDialog(
+      title: Text(title),
+      value: value.clamp(0.0, max),
+      min: 0.0,
+      max: max,
+      divisions: max ~/ 4,
+      suffix: ' dp',
+      precise: 0,
+    ),
+  );
+  if (res != null) {
+    await GStorage.setting.put(key, res);
     SmartDialog.showToast('重启生效');
     setState();
   }
